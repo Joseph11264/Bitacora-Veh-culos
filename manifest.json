@@ -1,7 +1,7 @@
 {
-  "name": "Bitácora de mi moto",
-  "short_name": "Mi moto",
-  "description": "Gasolina, kilómetros y mantenimiento de tu moto",
+  "name": "Bitácora de mi vehículo",
+  "short_name": "Mi vehículo",
+  "description": "Gasolina, kilómetros y mantenimiento de tu moto o auto",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

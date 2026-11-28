@@ -12,7 +12,7 @@ self.addEventListener("fetch", (e) => {
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data ? e.data.text() : "" }; }
-  e.waitUntil(self.registration.showNotification(d.title || "Bitácora de la moto", {
+  e.waitUntil(self.registration.showNotification(d.title || "Bitácora del vehículo", {
     body: d.body || "",
     icon: "icon-192.png",
     badge: "icon-192.png",
