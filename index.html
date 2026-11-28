@@ -85,8 +85,13 @@ function save(){ALL.t=Date.now();try{localStorage.setItem(KEY,JSON.stringify(ALL
 function push(){if(!SB||!UID||!SYNC)return;clearTimeout(pt);pt=setTimeout(doPush,1500)}
 function ymdDash(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
 function allReminders(){
- var keep=S,out=[];
- ALL.motos.forEach(function(m){S=m;m.tasks.forEach(function(t){var d=dueDate(t);if(d)out.push({user_id:UID,due:ymdDash(d),title:"🏍️ "+m.name+": "+t.name})})});
+ var keep=S,out=[],tz="";
+ try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||""}catch(e){}
+ var yest=ymdDash(new Date(Date.now()-864e5));
+ ALL.motos.forEach(function(m){S=m;
+  m.tasks.forEach(function(t){var d=dueDate(t);if(d)out.push({user_id:UID,due:ymdDash(d),title:"🏍️ "+m.name+": "+t.name,key:"m:"+m.id+":"+t.id,kind:"maint",due_time:null,tz:tz})});
+  (m.rems||[]).forEach(function(r){if(r.date>=yest)out.push({user_id:UID,due:r.date,title:"⏰ "+r.title+(ALL.motos.length>1?" ("+m.name+")":""),key:"c:"+m.id+":"+r.id,kind:"custom",due_time:r.time||null,tz:tz})});
+ });
  S=keep;return out;
 }
 function doPush(){
@@ -94,7 +99,7 @@ function doPush(){
  SB.from("bitacora").upsert(row).then(function(r){
   if(r.error){setSy("No se pudo guardar en la nube. Quedó en este teléfono.");return}
   setSy("☁️ Guardado en la nube");
-  return SB.from("reminders").delete().eq("user_id",UID).then(function(){if(rem.length)return SB.from("reminders").insert(rem)});
+  return SB.from("reminders").delete().eq("user_id",UID).then(function(){if(rem.length)return SB.from("reminders").insert(rem)}).then(function(r){if(r&&r.error)setSy("☁️ Guardado, pero no los avisos: "+r.error.message)});
  }).catch(function(){setSy("Sin conexión. Quedó guardado en este teléfono.")});
 }
 function cloudInit(){
@@ -341,7 +346,29 @@ function svcOdo(){
  if($("sa"))return Math.max(0,curOdo()-(parseFloat($("sa").value)||0));
  return curOdo();
 }
+function remsOf(m){return m.rems||(m.rems=[])}
+function remKey(r){return r.date+"T"+(r.time||"08:00")}
+function remPast(r){return r.time?new Date(r.date+"T"+r.time+":00")<new Date():r.date<today()}
+function remLine(r){
+ var dt=new Date(r.date+"T00:00:00").toLocaleDateString("es",{weekday:"short",day:"numeric",month:"short"});
+ return esc(dt)+" · "+(r.time?esc(r.time):"sin hora (8:00)")+(remPast(r)?" · ya pasó":"");
+}
+function remCard(){
+ var L=remsOf(S).slice().sort(function(a,b){return remKey(a)<remKey(b)?-1:1});
+ var h='<div class="card"><h2>⏰ Recordatorios con fecha</h2><p class="mut" style="margin-top:0">Con hora te avisamos a esa hora. Sin hora, ese día a las 8:00 de la mañana.</p>';
+ if(!L.length)h+='<p class="mut">Aún no tienes recordatorios.</p>';
+ L.forEach(function(r){
+  var c=remPast(r)?"var(--er)":r.date==today()?"var(--wa)":"var(--ok)";
+  h+='<div class="row" style="margin-top:10px"><span class="dot" style="background:'+c+'"></span><div style="flex:1"><b>'+esc(r.title)+'</b><div class="mut">'+remLine(r)+'</div></div><button class="sec" data-rmx="'+r.id+'">Hecho</button></div>';
+ });
+ return h+'<div class="grid" style="margin-top:14px"><div style="grid-column:1/3"><label>Qué hay que hacer</label><input id="rmt" placeholder="Ej. Llevar la moto al taller"></div><div><label>Fecha</label><input type="date" id="rmd" value="'+today()+'"></div><div><label>Hora (opcional)</label><input type="time" id="rmh"></div></div><button class="pri" id="rma">Agregar recordatorio</button></div>';
+}
 function alRender(){
+ alRender0();
+ var rl=remsOf(S).filter(function(r){return r.date<=today()});
+ if(rl.length)$("al").innerHTML+='<div class="card" style="border-color:var(--wa)"><b>⏰ Recordatorios de hoy o pendientes</b>'+rl.map(function(r){return '<div class="row" style="margin-top:8px"><div><b>'+esc(r.title)+'</b><div class="mut">'+remLine(r)+'</div></div><button class="sec" data-rmx="'+r.id+'">Hecho</button></div>'}).join("")+'</div>';
+}
+function alRender0(){
  var l=S.tasks.map(function(t){return{t:t,s:status(t)}}).filter(function(x){return x.s.lvl>=1});
  $("al").innerHTML=l.length?'<div class="card" style="border-color:var(--er)"><b>⚠️ Mantenimiento pendiente</b>'+l.map(function(x){return '<div style="margin-top:8px"><b>'+esc(x.t.name)+'</b><div class="mut" style="color:'+x.s.c+'">'+esc(x.s.txt)+'</div></div>'}).join("")+'</div>':"";
 }
@@ -395,6 +422,7 @@ function icsCard(){
 function viewMan(){
  var co=curOdo();
  var h=S.mode=="trip"?'<div class="card"><div class="stat"><b>'+n(co)+' km</b><span>recorridos en total (suma de tus registros)</span></div></div>':'<div class="card"><label>Odómetro actual (km)</label><input type="number" id="mo" inputmode="decimal" value="'+(co||"")+'"></div>';
+ h+=remCard();
  h+=icsCard();
  var list=S.tasks.map(function(t){return{t:t,s:status(t)}}).sort(function(a,b){return a.s.sort-b.s.sort});
  list.forEach(function(x){
@@ -476,6 +504,14 @@ function bind(){
   var nm=$("nn").value.trim();if(!nm)return;
   S.tasks.push({id:"t"+Date.now(),name:nm,km:parseFloat($("nk").value)||0,m:parseFloat($("nm").value)||0,lo:null,ld:null});save();render();
  };
+ if($("rma"))$("rma").onclick=function(){
+  var t=$("rmt").value.trim(),d=$("rmd").value,h=$("rmh").value||"";
+  if(!t){alert("Escribe qué hay que hacer.");return}
+  if(!d){alert("Elige la fecha.");return}
+  if(h?new Date(d+"T"+h+":00")<=new Date():d<today()){alert(h?"Esa fecha y hora ya pasaron.":"Esa fecha ya pasó.");return}
+  remsOf(S).push({id:"r"+Date.now(),title:t,date:d,time:h});save();render();
+ };
+ q("[data-rmx]",function(b){b.onclick=function(){S.rems=remsOf(S).filter(function(r){return r.id!=b.dataset.rmx});save();render()}});
  if($("lg"))$("lg").onclick=function(){AUTH="out";render()};
  if($("pm"))pushStatus();
  if($("pe"))$("pe").onclick=enablePush;
