@@ -48,7 +48,7 @@ select{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;back
 <nav id="nav"></nav>
 <div id="v"></div>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
 <script>
 var KEY="bitacora-moto-v1";
 var DEF=[
@@ -73,8 +73,8 @@ function load(){
  try{var r=localStorage.getItem(KEY);if(r){var d=norm(JSON.parse(r));if(d)return d}}catch(e){}
  var m0=newMoto("Mi moto","trip");return{cur:m0.id,t:0,motos:[m0]};
 }
-var SUPA_URL="PEGA_AQUI_TU_URL",SUPA_KEY="PEGA_AQUI_TU_CLAVE_ANON";
-var VAPID_PUBLIC="PEGA_AQUI_TU_CLAVE_PUBLICA_VAPID";
+var SUPA_URL="https://jlmxicomkgvskxcrkdkj.supabase.co",SUPA_KEY="sb_publishable_WK6jHhyjpMqYLoASYYHvBg_tcqjTnHG";
+var VAPID_PUBLIC="BOGb2IgnTegSRfnSlv-jBoEyM6-KlggbPeFB19lID1idR3qqHyK7riEpf_UJTXP27RkIjN4BnuqrpuoLNiArJHQ";
 var SB=null,UID=null,EMAIL="",pt=null,SYNC=false,AUTH=(SUPA_URL.indexOf("http")==0&&window.supabase)?"pending":"local";
 function fresh(){var m=newMoto("Mi moto","trip");return{cur:m.id,t:0,motos:[m]}}
 function rnd(){var a=new Uint8Array(12);crypto.getRandomValues(a);return Array.prototype.map.call(a,function(x){return("0"+x.toString(16)).slice(-2)}).join("")}

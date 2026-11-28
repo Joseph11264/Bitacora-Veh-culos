@@ -60,8 +60,8 @@ select cron.schedule(
   '0 13 * * *',
   $job$
   select net.http_post(
-    url     := 'https://TU_PROJECT_REF.supabase.co/functions/v1/enviar-avisos',
-    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', 'TU_CLAVE_SECRETA'),
+    url     := 'https://jlmxicomkgvskxcrkdkj.supabase.co/functions/v1/enviar-avisos',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', 'BOGb2IgnTegSRfnSlv-jBoEyM6-KlggbPeFB19lID1idR3qqHyK7riEpf_UJTXP27RkIjN4BnuqrpuoLNiArJHQ'),
     body    := '{}'::jsonb
   );
   $job$
