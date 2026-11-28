@@ -92,6 +92,7 @@ function allReminders(){
  var yest=ymdDash(new Date(Date.now()-864e5));
  ALL.motos.forEach(function(m){S=m;
   m.tasks.forEach(function(t){var d=dueDate(t);if(d)out.push({user_id:UID,due:ymdDash(d),title:"🏍️ "+m.name+": "+t.name,key:"m:"+m.id+":"+t.id,kind:"maint",due_time:null,tz:tz})});
+  var fd=fuelDue();if(fd)out.push({user_id:UID,due:ymdDash(fd),title:"⛽ "+m.name+": reponer gasolina",key:"f:"+m.id,kind:"maint",due_time:null,tz:tz});
   (m.rems||[]).forEach(function(r){if(r.date>=yest)out.push({user_id:UID,due:r.date,title:"⏰ "+r.title+(ALL.motos.length>1?" ("+m.name+")":""),key:"c:"+m.id+":"+r.id,kind:"custom",due_time:r.time||null,tz:tz})});
  });
  S=keep;return out;
@@ -243,12 +244,16 @@ function today(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+
 function curOdo(){if(S.mode=="trip")return tripTotal();var m=S.odo||0;S.fuel.forEach(function(f){if(f.odo>m)m=f.odo});S.hist.forEach(function(h){if(h.odo>m)m=h.odo});(S.days||[]).forEach(function(x){if(x.odo>m)m=x.odo});return m}
 
 function stats(){
- var f=S.fuel.slice().sort(function(a,b){return a.odo-b.odo}),rows=[],tl=0,tc=0,tk=0;
- for(var i=1;i<f.length;i++){
-  var km=f[i].odo-f[i-1].odo;if(km<=0)continue;
-  rows.push({date:f[i].date,odo:f[i].odo,km:km,l:f[i].liters,cost:f[i].cost,kmL:km/f[i].liters,ckm:f[i].cost/km,id:f[i].id});
-  tl+=f[i].liters;tc+=f[i].cost;tk+=km;
- }
+ var f=S.fuel.slice().sort(function(a,b){return a.odo-b.odo}),rows=[],tl=0,tc=0,tk=0,prev=null,acc={l:0,c:0};
+ f.forEach(function(x){
+  if(prev){acc.l+=x.liters;acc.c+=x.cost}
+  if(x.full===false)return;
+  if(prev){
+   var km=x.odo-prev.odo;
+   if(km>0&&acc.l>0){rows.push({date:x.date,odo:x.odo,km:km,l:acc.l,cost:acc.c,kmL:km/acc.l,ckm:acc.c/km,id:x.id});tl+=acc.l;tc+=acc.c;tk+=km}
+  }
+  prev=x;acc={l:0,c:0};
+ });
  return{rows:rows,tl:tl,tc:tc,tk:tk};
 }
 
@@ -269,18 +274,99 @@ function render(){
 function lastFuel(){var f=S.fuel.slice().sort(function(a,b){return b.odo-a.odo});return f[0]||null}
 function sinceFuel(d){var l=lastFuel();if(!l)return 0;var v=tripTotal(d)-(l.trip!=null?l.trip:l.odo);return Math.max(0,Math.round(v*10)/10)}
 function tripField(){
- if(!lastFuel())return '<div class="mut" style="align-self:end">Primera carga: sirve de punto de partida.</div>';
+ if(!lastFuel())return '<div class="mut" style="align-self:end">Sin cargas aún: la primera carga completa sirve de punto de partida.</div>';
  return '<div><label>Km recorridos desde la última carga</label><input type="number" id="gk" inputmode="decimal" value="'+sinceFuel(today())+'"></div>';
 }
-function viewGas(){
+var TKEDIT=false,TKMSG="";
+function kmL(){
+ var r=stats().rows.slice(-5),km=0,l=0;
+ r.forEach(function(x){km+=x.km;l+=x.l});
+ if(l>0)return{v:km/l,src:"real",n:r.length};
+ if(S.kmlEst>0)return{v:S.kmlEst,src:"estimado",n:0};
+ return{v:30,src:"típico",n:0};
+}
+function fts(x){return parseInt(String(x.id).replace(/\D/g,""),10)||0}
+function tankState(){
+ if(!(S.tank>0))return null;
+ var f=S.fuel.slice().sort(function(a,b){return a.odo-b.odo}),lf=null,i,an=S.anchor||null;
+ for(i=f.length-1;i>=0;i--){if(f[i].full!==false){lf=f[i];break}}
+ var useA=!!an&&(!lf||an.ts>fts(lf));
+ if(!lf&&!useA)return{noRef:true};
+ var start,base,add=0;
+ if(useA){start=an.left;base=an.km;f.forEach(function(x){if(fts(x)>an.ts)add+=x.liters})}
+ else{start=S.tank;base=S.mode=="trip"?(lf.trip!=null?lf.trip:lf.odo):lf.odo;f.forEach(function(x){if(x.odo>lf.odo)add+=x.liters})}
+ var since=Math.max(0,curOdo()-base),c=kmL(),left=Math.max(0,Math.min(S.tank,start-since/c.v+add)),pct=S.alertPct>0?S.alertPct:20,reserve=S.tank*pct/100;
+ return{left:left,range:left*c.v,reserve:reserve,toReserve:Math.max(0,(left-reserve)*c.v),c:c,since:since,manual:useA?an.date:null,lvl:left<=reserve*0.5?2:left<=reserve?1:0};
+}
+var LVEDIT=false;
+function setLevel(l){
+ if(!(l>=0))return;
+ S.anchor={ts:Date.now(),km:curOdo(),left:Math.min(l,S.tank),date:today()};LVEDIT=false;save();render();
+}
+function lvlCard(){
+ var t=tankState(),pct=S.alertPct>0?S.alertPct:20,est=(t&&!t.noRef)?' La app estima ~'+n(t.left,1)+' L ahora.':'';
+ var q=[["Lleno",1],["3/4",0.75],["1/2",0.5],["1/4",0.25],["Reserva",pct/100]];
+ return '<div class="card"><h2>⛽ Ajustar nivel a mano</h2><p class="mut" style="margin-top:0">Mira el tanque o el tablero y dile a la app cuánta gasolina tienes. Desde ahí sigue restando según tus km y sumando tus cargas.'+est+'</p><div style="display:flex;flex-wrap:wrap;gap:8px">'+q.map(function(x){return '<button class="sec" data-lv="'+x[1]+'">'+x[0]+'</button>'}).join("")+'</div><label style="margin-top:12px">O escribe los litros que quedan (máx. '+n(S.tank,1)+')</label><input type="number" id="lv1" inputmode="decimal" step="0.1"><button class="pri" id="lvs">Guardar nivel</button><button class="sec" id="lvc" style="width:100%;margin-top:8px">Cancelar</button></div>';
+}
+function fuelDue(){
+ var t=tankState();if(!t||t.noRef)return null;
+ var now=new Date(today()+"T00:00:00");
+ if(t.toReserve<=0)return now;
+ var a=avgKmDay();if(!(a>0))return null;
+ var x=new Date(now);x.setDate(x.getDate()+Math.floor(t.toReserve/a));return x;
+}
+function fuelBanner(){
+ var t=tankState();if(!t||t.noRef||t.lvl<1)return "";
+ return '<div class="card" style="border-color:var(--'+(t.lvl==2?"er":"wa")+')"><b>⛽ Gasolina cerca de la reserva</b><div class="mut" style="margin-top:6px">Te quedan unos '+n(t.left,1)+' L (≈ '+n(t.range)+' km). Conviene cargar pronto.</div></div>';
+}
+function tankForm(first){
+ return '<div class="grid"><div><label>Capacidad del tanque (L)</label><input type="number" id="tk1" inputmode="decimal" step="0.1" value="'+(S.tank||"")+'"></div>'+
+ '<div><label>Avisar al llegar al (%)</label><input type="number" id="tk2" inputmode="decimal" value="'+(S.alertPct||20)+'"></div>'+
+ '<div style="grid-column:1/3"><label>Consumo estimado (km/L), opcional</label><input type="number" id="tk3" inputmode="decimal" step="0.1" value="'+(S.kmlEst||"")+'" placeholder="Si no lo sabes, déjalo vacío"></div></div>'+
+ (TKMSG?'<div class="mut" style="color:var(--er);margin-top:8px">'+esc(TKMSG)+'</div>':'')+
+ '<button class="pri" id="tks">Guardar</button>'+(first?'':'<button class="sec" id="tkc" style="width:100%;margin-top:8px">Cancelar</button>');
+}
+function tankCard(){
+ if(!(S.tank>0))return '<div class="card"><h2>⛽ Configura tu tanque</h2><p class="mut" style="margin-top:0">Con la capacidad del tanque, la app estima cuánta gasolina te queda y te avisa antes de la reserva. La capacidad viene en el manual de tu moto. El consumo estimado solo se usa hasta que tengas tus propias cargas.</p>'+tankForm(true)+'</div>';
+ if(TKEDIT)return '<div class="card"><h2>⛽ Tanque y avisos</h2>'+tankForm(false)+'</div>';
+ if(LVEDIT)return lvlCard();
+ var t=tankState(),h='<div class="card"';
+ if(t&&!t.noRef&&t.lvl>0)h+=' style="border-color:var(--'+(t.lvl==2?"er":"wa")+')"';
+ h+='><div class="row"><h2 style="margin:0">⛽ Tu tanque</h2><span><button class="sec" id="lve">Nivel</button> <button class="sec" id="tke">Tanque</button></span></div>';
+ if(!t||t.noRef)return h+'<p class="mut">Haz una carga con el tanque lleno, o ajusta el nivel a mano con el botón Nivel, para empezar a calcular cuánto te queda.</p></div>';
+ var pc=Math.round(t.left/S.tank*100),col=t.lvl==2?"var(--er)":t.lvl==1?"var(--wa)":"var(--ok)";
+ h+='<div style="height:10px;background:var(--bd);border-radius:6px;margin:12px 0"><div style="height:100%;width:'+pc+'%;background:'+col+';border-radius:6px"></div></div>'+
+ '<div class="grid"><div class="stat"><b>~'+n(t.left,1)+' L</b><span>te quedan (aprox.)</span></div><div class="stat"><b>≈ '+n(t.range)+' km</b><span>de autonomía</span></div></div>'+
+ '<p class="mut" style="margin-bottom:0">'+(t.lvl==2?"Reserva casi agotada. Carga cuanto antes.":t.lvl==1?"Estás cerca de la reserva. Conviene cargar pronto.":"Faltan unos "+n(t.toReserve)+" km para llegar a la reserva.")+
+ ' Consumo usado: '+n(t.c.v,1)+' km/L ('+(t.c.src=="real"?"promedio de tus últimas "+t.c.n+(t.c.n==1?" carga":" cargas"):t.c.src=="estimado"?"estimado por ti":"valor típico, mejora con tus cargas")+').'+(t.manual?" Nivel ajustado a mano el "+esc(t.manual)+".":"")+'</p></div>';
+ return h;
+}
+var GFTOUCH=false;
+function fullHint(l){
+ var t=tankState();
+ if(!t||t.noRef)return "Marca la casilla solo si llenaste hasta el tope.";
+ var def=S.tank-t.left;
+ if(!(l>0))return "Según la estimación, te faltaban unos "+n(def,1)+" L para llenar. Al escribir los litros, la casilla se marca sola.";
+ var full=l>=def-0.15*S.tank;
+ return "Faltaban unos "+n(def,1)+" L y cargaste "+n(l,1)+" L."+(GFTOUCH?"":" Se marcó como carga "+(full?"completa":"parcial")+"; puedes cambiarlo.");
+}
+function autoFull(){
+ var gl=$("gl");if(!gl)return;
+ var l=parseFloat(gl.value),t=tankState();
+ if(!GFTOUCH&&$("gf")&&t&&!t.noRef&&l>0)$("gf").checked=l>=(S.tank-t.left)-0.15*S.tank;
+ if($("gfh"))$("gfh").textContent=fullHint(l);
+}
+function viewGas(){GFTOUCH=false;
  var st=stats(),avg=st.tl?st.tk/st.tl:0,cpk=st.tk?st.tc/st.tk:0;
- var h='<div class="card"><h2>Nueva carga (tanque lleno)</h2><div class="grid">'+
+ var h=tankCard()+'<div class="card"><h2>Nueva carga</h2><div class="grid">'+
  '<div><label>Fecha</label><input type="date" id="gd" value="'+today()+'"></div>'+
  (S.mode=="trip"?tripField():'<div><label>Odómetro (km)</label><input type="number" id="go" inputmode="decimal" value="'+(curOdo()||"")+'"></div>')+
  '<div><label>Litros</label><input type="number" id="gl" inputmode="decimal" step="0.01"></div>'+
  '<div><label>Monto pagado ($)</label><input type="number" id="gc" inputmode="decimal" step="0.01"></div></div>'+
+ '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;color:var(--tx);font-size:15px"><input type="checkbox" id="gf" checked style="width:auto"> Llené hasta el tope</label>'+
+ '<div id="gfh" class="mut" style="margin-top:6px">'+fullHint(NaN)+'</div>'+
  '<button class="pri" id="gs">Guardar carga</button>'+
- '<p class="mut">Llena siempre hasta el tope. El primer registro solo sirve de punto de partida.</p></div>';
+ '<p class="mut">La casilla se marca sola según lo que la app estima que te faltaba para llenar el tanque, y puedes cambiarla. Una carga parcial se suma al cálculo de la siguiente carga completa. La primera carga completa es el punto de partida.</p></div>';
  h+='<div class="card grid"><div class="stat"><b>'+(cpk?money(cpk):"—")+'</b><span>por kilómetro</span></div>'+
  '<div class="stat"><b>'+(avg?n(avg,1):"—")+'</b><span>km por litro</span></div>'+
  '<div class="stat"><b>'+(cpk?money(cpk*100):"—")+'</b><span>cada 100 km</span></div>'+
@@ -289,7 +375,7 @@ function viewGas(){
   var all=S.fuel.slice().sort(function(a,b){return b.odo-a.odo});
   var map={};st.rows.forEach(function(r){map[r.id]=r});
   h+='<div class="card tbl"><h2>Historial</h2><table><tr><th>Fecha</th><th>'+(S.mode=="trip"?"Recorrido":"Km")+'</th><th>Litros</th><th>km/L</th><th>$/km</th><th></th></tr>'+
-  all.map(function(f){var r=map[f.id];return '<tr><td>'+esc(f.date)+'</td><td>'+(S.mode=="trip"?(r?n(r.km,1):"—"):n(f.odo))+'</td><td>'+n(f.liters,2)+'</td><td>'+(r?n(r.kmL,1):"—")+'</td><td>'+(r?n(r.ckm,2):"—")+'</td><td><button class="sec" data-df="'+f.id+'">✕</button></td></tr>'}).join("")+'</table></div>';
+  all.map(function(f){var r=map[f.id];return '<tr><td>'+esc(f.date)+'</td><td>'+(S.mode=="trip"?(r?n(r.km,1):"—"):n(f.odo))+'</td><td>'+n(f.liters,2)+'</td><td>'+(f.full===false?"parcial":(r?n(r.kmL,1):"—"))+'</td><td>'+(r?n(r.ckm,2):"—")+'</td><td><button class="sec" data-df="'+f.id+'">✕</button></td></tr>'}).join("")+'</table></div>';
  }
  return h;
 }
@@ -313,14 +399,140 @@ function viewKm(){if(S.mode=="trip")return viewTrip();
  return h;
 }
 
+var TKEY="bitacora-viaje",TRIP=null,GWID=null,GWL=null,GTM=null,GMSG="",IMP=null;
+try{var _t=JSON.parse(localStorage.getItem(TKEY)||"null");if(_t&&_t.m>=0&&_t.date){_t.on=false;_t.pend=true;TRIP=_t}}catch(e){}
+function hav(a,b,c,d){var R=6371000,x=(c-a)*Math.PI/180,y=(d-b)*Math.PI/180,p=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a*Math.PI/180)*Math.cos(c*Math.PI/180)*Math.sin(y/2)*Math.sin(y/2);return 2*R*Math.asin(Math.sqrt(p))}
+function tripSaveLocal(){try{localStorage.setItem(TKEY,JSON.stringify(TRIP))}catch(e){}}
+function updLive(){
+ if(!TRIP)return;var a=$("glk"),b=$("glt");
+ if(a)a.textContent=n(TRIP.m/1000,2)+" km";
+ if(b){var s=Math.floor((Date.now()-TRIP.t0)/1000);b.textContent=Math.floor(s/3600)+":"+("0"+Math.floor(s%3600/60)).slice(-2)+":"+("0"+s%60).slice(-2)}
+}
+function onPos(p){
+ if(!TRIP||!TRIP.on)return;
+ var c=p.coords,t=p.timestamp,acc=c.accuracy||0;
+ if(acc>50)return;
+ if(!TRIP.last){TRIP.last={la:c.latitude,lo:c.longitude,t:t};tripSaveLocal();return}
+ var L=TRIP.last,d=hav(L.la,L.lo,c.latitude,c.longitude),dt=(t-L.t)/1000;
+ if(dt<=0||d<Math.max(10,acc*0.7))return;
+ if(d/dt>60)return;
+ TRIP.m+=d;TRIP.last={la:c.latitude,lo:c.longitude,t:t};tripSaveLocal();updLive();
+}
+function wake(){try{if(navigator.wakeLock&&TRIP&&TRIP.on)navigator.wakeLock.request("screen").then(function(l){GWL=l}).catch(function(){})}catch(e){}}
+document.addEventListener("visibilitychange",function(){if(document.visibilityState=="visible"&&TRIP&&TRIP.on)wake()});
+function beginWatch(){
+ GWID=navigator.geolocation.watchPosition(onPos,function(e){GMSG=e.code==1?"Permiso de ubicación denegado. Actívalo en Ajustes del sitio → Ubicación.":"No se pudo obtener la ubicación. Revisa que el GPS esté encendido.";render()},{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+ wake();clearInterval(GTM);GTM=setInterval(updLive,1000);
+}
+function stopWatch(){
+ try{if(GWID!=null)navigator.geolocation.clearWatch(GWID)}catch(e){}
+ GWID=null;clearInterval(GTM);
+ if(GWL){try{GWL.release()}catch(e){}GWL=null}
+}
+function startTrip(){
+ if(!navigator.geolocation){GMSG="Este navegador no tiene GPS.";render();return}
+ GMSG="";TRIP={on:true,pend:false,date:today(),t0:Date.now(),m:0,last:null,moto:S.id};
+ tripSaveLocal();beginWatch();render();
+}
+function resumeTrip(){
+ if(!TRIP||!navigator.geolocation)return;
+ GMSG="";TRIP.on=true;TRIP.pend=false;TRIP.last=null;tripSaveLocal();beginWatch();render();
+}
+function clearTrip(){stopWatch();TRIP=null;try{localStorage.removeItem(TKEY)}catch(e){}}
+function endTrip(){
+ if(!TRIP)return;
+ var km=Math.round(TRIP.m/100)/10,tr=TRIP,m=ALL.motos.filter(function(x){return x.id==tr.moto})[0];
+ clearTrip();
+ if(m&&km>0){m.days=m.days||[];m.days.push({id:"k"+Date.now(),date:tr.date,km:km,s:"gps"});GMSG="✅ Viaje guardado: "+n(km,1)+" km";save()}
+ else GMSG="El viaje no registró distancia, no se guardó nada.";
+ render();
+}
+function discardTrip(){clearTrip();GMSG="";render()}
+function gpsCard(){
+ var h='<div class="card"><h2>🛰️ Viaje con GPS</h2>';
+ if(TRIP&&TRIP.on){
+  h+='<div class="grid"><div class="stat"><b id="glk">'+n(TRIP.m/1000,2)+' km</b><span>recorridos</span></div><div class="stat"><b id="glt">0:00:00</b><span>tiempo</span></div></div><p class="mut">Registrando. Deja esta pantalla abierta: se mantiene encendida sola. Al llegar, toca Terminar.</p><button class="pri" id="gps2" style="margin-top:0">Terminar y guardar viaje</button><button class="sec" id="gpsd" style="width:100%;margin-top:8px">Cancelar sin guardar</button>';
+ }else if(TRIP&&TRIP.pend){
+  h+='<p style="margin-top:0">Quedó un viaje sin terminar: <b>'+n(TRIP.m/1000,2)+' km</b> del '+esc(TRIP.date)+'.</p><button class="pri" id="gps2" style="margin-top:0">Guardar ese viaje</button><button class="sec" id="gpsr" style="width:100%;margin-top:8px">Seguir registrando</button><button class="sec" id="gpsd" style="width:100%;margin-top:8px">Descartar</button>';
+ }else{
+  h+='<p class="mut" style="margin-top:0">Mide los km con el GPS del teléfono. Funciona con la página abierta y la pantalla encendida: ponlo en un soporte y, si puedes, con carga.</p><button class="pri" id="gps1" style="margin-top:0">Iniciar viaje</button>';
+ }
+ if(GMSG)h+='<div class="mut" style="margin-top:10px">'+esc(GMSG)+'</div>';
+ return h+'</div>';
+}
+function dstr(t){var d=new Date(t);return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function parseGpx(tx){
+ var doc=new DOMParser().parseFromString(tx,"application/xml");
+ if(doc.getElementsByTagName("parsererror").length)return null;
+ var lists=[],segs=doc.getElementsByTagName("trkseg"),i,j;
+ for(i=0;i<segs.length;i++)lists.push(segs[i].getElementsByTagName("trkpt"));
+ if(!lists.length){var rs=doc.getElementsByTagName("rte");for(j=0;j<rs.length;j++)lists.push(rs[j].getElementsByTagName("rtept"))}
+ if(!lists.length)return null;
+ var per={},first=null,np=0;
+ lists.forEach(function(pts){
+  var prev=null;
+  for(var k=0;k<pts.length;k++){
+   var p=pts[k],la=parseFloat(p.getAttribute("lat")),lo=parseFloat(p.getAttribute("lon")),te=p.getElementsByTagName("time")[0],t=te?Date.parse(te.textContent):NaN;
+   if(isNaN(la)||isNaN(lo))continue;
+   np++;if(first==null&&!isNaN(t))first=t;
+   if(prev){
+    var d=hav(prev.la,prev.lo,la,lo),dt=(!isNaN(t)&&!isNaN(prev.t))?(t-prev.t)/1000:null;
+    if(dt!=null&&dt>1800){prev={la:la,lo:lo,t:t};continue}
+    if(d<3)continue;
+    if(!(dt!=null&&dt>0&&d/dt>60)){var key=isNaN(t)?today():dstr(t);per[key]=(per[key]||0)+d}
+   }
+   prev={la:la,lo:lo,t:t};
+  }
+ });
+ return np?{per:per,first:first}:null;
+}
+function readGpx(files){
+ var done=S.gpxDone||[],items={},keys=[],skip=[],bad=[],jobs=[];
+ [].forEach.call(files,function(f){
+  jobs.push(f.text().then(function(tx){
+   var r=parseGpx(tx);if(!r){bad.push(f.name);return}
+   var key=f.name+"|"+f.size+"|"+(r.first||"");
+   if(done.indexOf(key)>=0||keys.indexOf(key)>=0){skip.push(f.name);return}
+   keys.push(key);
+   Object.keys(r.per).forEach(function(d){items[d]=(items[d]||0)+r.per[d]});
+  }).catch(function(){bad.push(f.name)}));
+ });
+ Promise.all(jobs).then(function(){IMP={items:items,keys:keys,skip:skip,bad:bad};render()});
+}
+function addGpx(){
+ if(!IMP)return;
+ var tot=0,days=0;S.days=S.days||[];
+ Object.keys(IMP.items).sort().forEach(function(d){
+  var km=Math.round(IMP.items[d]/100)/10;
+  if(km>0){S.days.push({id:"k"+Date.now()+"-"+d,date:d,km:km,s:"gpx"});tot+=km;days++}
+ });
+ S.gpxDone=(S.gpxDone||[]).concat(IMP.keys).slice(-300);
+ GMSG=days?"✅ Se sumaron "+n(tot,1)+" km en "+days+(days==1?" día":" días"):"";
+ IMP=null;save();render();
+}
+function gpxCard(){
+ var h='<div class="card"><h2>📄 Importar recorrido (GPX)</h2>';
+ if(!IMP){
+  h+='<p class="mut" style="margin-top:0">Graba tus viajes con una app que funcione en segundo plano (por ejemplo GPSLogger, Strava u OsmAnd), exporta el archivo GPX y súbelo aquí. Los km se suman al día en que se hizo cada recorrido. Puedes elegir varios archivos.</p><input type="file" id="gpxf" accept=".gpx,application/gpx+xml,text/xml,application/xml" multiple>';
+ }else{
+  var ds=Object.keys(IMP.items).filter(function(d){return IMP.items[d]>=100}).sort();
+  if(ds.length){
+   h+='<table><tr><th>Día</th><th>Km</th></tr>'+ds.map(function(d){return '<tr><td>'+esc(d)+'</td><td>'+n(IMP.items[d]/1000,1)+' km</td></tr>'}).join("")+'</table><button class="pri" id="gpxs">Sumar a mis km</button>';
+  }else h+='<p style="margin-top:0">No se encontraron recorridos nuevos en los archivos.</p>';
+  if(IMP.skip.length)h+='<p class="mut">Ya importados antes: '+esc(IMP.skip.join(", "))+'</p>';
+  if(IMP.bad.length)h+='<p class="mut" style="color:var(--er)">No se pudieron leer: '+esc(IMP.bad.join(", "))+'</p>';
+  h+='<button class="sec" id="gpxc" style="width:100%;margin-top:10px">'+(ds.length?"Cancelar":"Cerrar")+'</button>';
+ }
+ return h+'</div>';
+}
 function viewTrip(){
  var d=(S.days||[]).slice().sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:a.id<b.id?-1:1}),ym=today().slice(0,7),mk=0,tk=0,avg=0;
  d.forEach(function(x){tk+=x.km;if(x.date.slice(0,7)==ym)mk+=x.km});
  if(d.length){avg=tk/(Math.round((new Date(today())-new Date(d[0].date))/864e5)+1)}
- var h='<div class="card"><h2>Km recorridos</h2><div class="grid"><div><label>Fecha</label><input type="date" id="td" value="'+today()+'"></div><div><label>Km recorridos</label><input type="number" id="tk" inputmode="decimal"></div></div><button class="pri" id="ts">Sumar</button><p class="mut">Anota los km de cada día o de cada viaje (del GPS, de un mapa o de la cuenta que lleves). Varios registros del mismo día se suman. Al cargar gasolina, la app te sugiere los km recorridos desde la última carga.</p></div>';
+ var h=gpsCard()+gpxCard()+'<div class="card"><h2>Registrar a mano</h2><div class="grid"><div><label>Fecha</label><input type="date" id="td" value="'+today()+'"></div><div><label>Km recorridos</label><input type="number" id="tk" inputmode="decimal"></div></div><button class="pri" id="ts">Sumar</button><p class="mut">Anota los km de cada día o de cada viaje (del GPS, de un mapa o de la cuenta que lleves). Varios registros del mismo día se suman. Al cargar gasolina, la app te sugiere los km recorridos desde la última carga.</p></div>';
  h+='<div class="card grid"><div class="stat"><b>'+n(mk)+' km</b><span>este mes</span></div><div class="stat"><b>'+(avg?n(avg,1):"—")+' km</b><span>promedio por día</span></div><div class="stat"><b>'+n(tk)+' km</b><span>total registrado</span></div></div>';
  if(d.length){
-  h+='<div class="card tbl"><h2>Historial</h2><table><tr><th>Fecha</th><th>Recorrido</th><th></th></tr>'+d.slice().reverse().map(function(x){return '<tr><td>'+esc(x.date)+'</td><td>'+n(x.km,1)+' km</td><td><button class="sec" data-dk="'+x.id+'">✕</button></td></tr>'}).join("")+'</table></div>';
+  h+='<div class="card tbl"><h2>Historial</h2><table><tr><th>Fecha</th><th>Recorrido</th><th></th></tr>'+d.slice().reverse().map(function(x){return '<tr><td>'+esc(x.date)+(x.s?' <span class="mut">'+(x.s=='gps'?'🛰️':'📄')+'</span>':'')+'</td><td>'+n(x.km,1)+' km</td><td><button class="sec" data-dk="'+x.id+'">✕</button></td></tr>'}).join("")+'</table></div>';
  }
  return h;
 }
@@ -370,6 +582,7 @@ function remCard(){
 }
 function alRender(){
  alRender0();
+ $("al").innerHTML+=fuelBanner();
  var rl=remsOf(S).filter(function(r){return r.date<=today()});
  if(rl.length)$("al").innerHTML+='<div class="card" style="border-color:var(--wa)"><b>⏰ Recordatorios de hoy o pendientes</b>'+rl.map(function(r){return '<div class="row" style="margin-top:8px"><div><b>'+esc(r.title)+'</b><div class="mut">'+remLine(r)+'</div></div><button class="sec" data-rmx="'+r.id+'">Hecho</button></div>'}).join("")+'</div>';
 }
@@ -472,6 +685,26 @@ function viewRes(){
 
 function bind(){
  var q=function(sel,fn){[].forEach.call(document.querySelectorAll(sel),fn)};
+ if($("gl"))$("gl").oninput=autoFull;
+ if($("gf"))$("gf").onchange=function(){GFTOUCH=true;autoFull()};
+ if($("lve"))$("lve").onclick=function(){LVEDIT=true;TKEDIT=false;render()};
+ if($("lvc"))$("lvc").onclick=function(){LVEDIT=false;render()};
+ if($("lvs"))$("lvs").onclick=function(){var v=parseFloat($("lv1").value);if(v>=0)setLevel(v)};
+ q("[data-lv]",function(b){b.onclick=function(){setLevel(S.tank*parseFloat(b.dataset.lv))}});
+ if($("tke"))$("tke").onclick=function(){TKEDIT=true;LVEDIT=false;render()};
+ if($("tkc"))$("tkc").onclick=function(){TKEDIT=false;TKMSG="";render()};
+ if($("tks"))$("tks").onclick=function(){
+  var tk=parseFloat($("tk1").value),pc=parseFloat($("tk2").value),ke=parseFloat($("tk3").value);
+  if(!(tk>0)){TKMSG="Escribe la capacidad del tanque en litros.";render();return}
+  S.tank=tk;S.alertPct=(pc>0&&pc<100)?pc:20;S.kmlEst=ke>0?ke:0;TKEDIT=false;TKMSG="";save();render();
+ };
+ if($("gps1"))$("gps1").onclick=startTrip;
+ if($("gps2"))$("gps2").onclick=endTrip;
+ if($("gpsr"))$("gpsr").onclick=resumeTrip;
+ if($("gpsd"))$("gpsd").onclick=discardTrip;
+ if($("gpxf"))$("gpxf").onchange=function(){readGpx(this.files);this.value=""};
+ if($("gpxs"))$("gpxs").onclick=addGpx;
+ if($("gpxc"))$("gpxc").onclick=function(){IMP=null;render()};
  if($("gs"))$("gs").onclick=function(){
   var dt=$("gd").value||today(),l=parseFloat($("gl").value),c=parseFloat($("gc").value),o,tr=null;
   if(!(l>0&&c>=0)){alert("Revisa litros y monto.");return}
@@ -479,7 +712,7 @@ function bind(){
    tr=tripTotal(dt);var lf=lastFuel();
    if(lf){var k=parseFloat($("gk").value);if(!(k>0)){alert("Escribe los km recorridos desde la última carga.");return}o=lf.odo+k}else o=tr;
   }else{o=parseFloat($("go").value);if(!(o>0)){alert("Revisa el odómetro.");return}}
-  S.fuel.push({id:"f"+Date.now(),date:dt,odo:o,liters:l,cost:c,trip:tr});save();render();
+  S.fuel.push({id:"f"+Date.now(),date:dt,odo:o,liters:l,cost:c,trip:tr,full:!$("gf")||$("gf").checked});save();render();
  };
  if($("gd")&&S.mode=="trip")$("gd").onchange=function(){if($("gk"))$("gk").value=sinceFuel(this.value||today())};
  q("[data-df]",function(b){b.onclick=function(){S.fuel=S.fuel.filter(function(f){return f.id!=b.dataset.df});save();render()}});
