@@ -11,14 +11,19 @@ const json = (o: unknown, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-webpush.setVapidDetails(
-  Deno.env.get("VAPID_SUBJECT")!,
-  Deno.env.get("VAPID_PUBLIC")!,
-  Deno.env.get("VAPID_PRIVATE")!,
-);
+let vapidError = "";
+try {
+  webpush.setVapidDetails(
+    Deno.env.get("VAPID_SUBJECT")!,
+    Deno.env.get("VAPID_PUBLIC")!,
+    Deno.env.get("VAPID_PRIVATE")!,
+  );
+} catch (e) {
+  vapidError = String(e);
+}
 
 // deno-lint-ignore no-explicit-any
-async function enviar(subs: any[], payload: unknown): Promise<number> {
+async function enviar(subs: any[], payload: unknown, errores: string[] = []): Promise<number> {
   let ok = 0;
   for (const s of subs) {
     try {
@@ -29,7 +34,9 @@ async function enviar(subs: any[], payload: unknown): Promise<number> {
       ok++;
     } catch (e) {
       // deno-lint-ignore no-explicit-any
-      const code = (e as any).statusCode;
+      const err = e as any;
+      const code = err.statusCode;
+      errores.push(`código ${code ?? "?"}: ${String(err.body ?? err.message ?? err).slice(0, 120)}`);
       if (code === 404 || code === 410) {
         await admin.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
       }
@@ -40,6 +47,7 @@ async function enviar(subs: any[], payload: unknown): Promise<number> {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (vapidError) return json({ error: "Claves VAPID mal configuradas (revisa los Secrets): " + vapidError }, 500);
   const body = await req.json().catch(() => ({}));
 
   // Aviso de prueba: lo pide una persona con sesión iniciada, solo para sus propios teléfonos
@@ -48,8 +56,9 @@ Deno.serve(async (req) => {
     const { data } = await admin.auth.getUser(token);
     if (!data?.user) return json({ error: "No autorizado" }, 401);
     const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", data.user.id);
-    const n = await enviar(subs ?? [], { title: "Bitácora de la moto", body: "✅ Los avisos funcionan", tag: "prueba" });
-    return json({ enviados: n });
+    const errores: string[] = [];
+    const n = await enviar(subs ?? [], { title: "Bitácora de la moto", body: "✅ Los avisos funcionan", tag: "prueba" }, errores);
+    return json({ enviados: n, suscripciones: (subs ?? []).length, errores });
   }
 
   // Aviso diario: lo llama la tarea programada con una clave secreta

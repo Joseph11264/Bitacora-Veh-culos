@@ -197,7 +197,7 @@ function enablePush(){
    var j=sub.toJSON();
    return SB.from("push_subscriptions").upsert({user_id:UID,endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth},{onConflict:"endpoint"});
   }).then(function(r){if(r&&r.error)throw r.error;doPush();pushStatus()});
- }).catch(function(){el.textContent="No se pudieron activar los avisos. Intenta de nuevo."});
+ }).catch(function(e){el.textContent="No se pudieron activar los avisos: "+((e&&e.message)||"intenta de nuevo.")});
 }
 function disablePush(){
  if(!pushOk())return Promise.resolve();
@@ -210,10 +210,17 @@ function testPush(){
  var el=$("pm");el.textContent="Enviando…";
  SB.auth.getSession().then(function(r){
   var tk=r.data.session&&r.data.session.access_token;
-  return fetch(SUPA_URL+"/functions/v1/enviar-avisos",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+tk,"apikey":SUPA_KEY},body:JSON.stringify({test:true})});
- }).then(function(res){return res.json()}).then(function(j){
-  el.textContent=j.enviados>0?"Aviso enviado. Debe llegarte en unos segundos.":(j.error||"No se envió. Revisa que los avisos estén activados.");
- }).catch(function(){el.textContent="No se pudo contactar la función de avisos."});
+  if(!tk){el.textContent="Tu sesión expiró. Cierra sesión y vuelve a entrar.";return}
+  return fetch(SUPA_URL+"/functions/v1/enviar-avisos",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+tk,"apikey":SUPA_KEY},body:JSON.stringify({test:true})}).then(function(res){
+   return res.text().then(function(t){
+    var j={};try{j=JSON.parse(t)}catch(e){}
+    if(!res.ok||j.error){el.textContent="Error "+res.status+": "+(j.error||t.slice(0,150)||"la función no respondió bien.");return}
+    if(j.enviados>0){el.textContent="Aviso enviado. Debe llegarte en unos segundos.";return}
+    if(!j.suscripciones){el.textContent="Este dispositivo no quedó registrado en la nube. Toca Desactivar avisos y luego Activar avisos.";return}
+    el.textContent="La nube lo intentó y falló: "+((j.errores&&j.errores[0])||"sin detalle")
+   });
+  });
+ }).catch(function(e){el.textContent="No se pudo contactar la función: "+((e&&e.message)||"revisa que se llame enviar-avisos y esté desplegada.")});
 }
 function accountCard(){
  if(!SB)return "";
