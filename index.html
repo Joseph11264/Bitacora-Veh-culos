@@ -37,7 +37,7 @@ th:first-child,td:first-child{text-align:left}
 h2{font-size:16px;margin:0 0 10px}
 select{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit;margin-bottom:12px}
 .hide{display:none}
-.pw{display:flex;gap:6px}.pw input{flex:1}
+.pw{display:flex;gap:6px}.pw input{flex:1}.pw select{width:auto;margin:0;flex:none}
 a{color:var(--mut)}
 </style>
 </head>
@@ -54,15 +54,15 @@ a{color:var(--mut)}
 <script>
 var KEY="bitacora-moto-v1";
 var DEF=[
-{name:"Aceite de motor",km:4000,m:6},
-{name:"Lubricar y tensar cadena",km:700,m:0},
-{name:"Filtro de aire",km:8000,m:12},
-{name:"Bujía",km:10000,m:0},
-{name:"Líquido de frenos",km:0,m:24},
-{name:"Revisar frenos y llantas",km:5000,m:6}
+{name:"Aceite de motor",km:4000,m:6,u:"m"},
+{name:"Lubricar y tensar cadena",km:700,m:0,u:"m"},
+{name:"Filtro de aire",km:8000,m:12,u:"m"},
+{name:"Bujía",km:10000,m:0,u:"m"},
+{name:"Líquido de frenos",km:0,m:24,u:"m"},
+{name:"Revisar frenos y llantas",km:5000,m:6,u:"m"}
 ];
 var ALL=load(),S,tab="gas",open=null;pick();
-function newMoto(name,mode){return{id:"m"+Date.now(),name:name,mode:mode,odo:0,fuel:[],hist:[],days:[],tasks:DEF.map(function(t,i){return{id:"t"+i,name:t.name,km:t.km,m:t.m,lo:null,ld:null}})}}
+function newMoto(name,mode){return{id:"m"+Date.now(),name:name,mode:mode,odo:0,fuel:[],hist:[],days:[],tasks:DEF.map(function(t,i){return{id:"t"+i,name:t.name,km:t.km,m:t.m,u:t.u||"m",lo:null,ld:null}})}}
 function norm(d){
  if(!d)return null;
  if(d.motos&&d.motos.length)return d;
@@ -81,7 +81,9 @@ var SB=null,UID=null,EMAIL="",pt=null,SYNC=false,AUTH=(SUPA_URL.indexOf("http")=
 function fresh(){var m=newMoto("Mi moto","trip");return{cur:m.id,t:0,motos:[m]}}
 function rnd(){var a=new Uint8Array(12);crypto.getRandomValues(a);return Array.prototype.map.call(a,function(x){return("0"+x.toString(16)).slice(-2)}).join("")}
 function setSy(t){var e=document.getElementById("sy");if(e)e.textContent=t}
-function save(){ALL.t=Date.now();try{localStorage.setItem(KEY,JSON.stringify(ALL))}catch(e){}push()}
+var VER=0,DIRTY=false;
+function save(){ALL.t=Date.now();VER++;DIRTY=true;try{localStorage.setItem(KEY,JSON.stringify(ALL))}catch(e){}push()}
+function flush(){clearTimeout(pt);return(SB&&UID&&SYNC&&DIRTY)?doPush():Promise.resolve()}
 function push(){if(!SB||!UID||!SYNC)return;clearTimeout(pt);pt=setTimeout(doPush,1500)}
 function ymdDash(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
 function allReminders(){
@@ -95,9 +97,10 @@ function allReminders(){
  S=keep;return out;
 }
 function doPush(){
- var rem=allReminders(),row={user_id:UID,data:JSON.parse(JSON.stringify(ALL)),updated_at:new Date().toISOString()};
- SB.from("bitacora").upsert(row).then(function(r){
+ var v=VER,rem=allReminders(),row={user_id:UID,data:JSON.parse(JSON.stringify(ALL)),updated_at:new Date().toISOString()};
+ return SB.from("bitacora").upsert(row).then(function(r){
   if(r.error){setSy("No se pudo guardar en la nube. Quedó en este teléfono.");return}
+  if(VER==v)DIRTY=false;
   setSy("☁️ Guardado en la nube");
   return SB.from("reminders").delete().eq("user_id",UID).then(function(){if(rem.length)return SB.from("reminders").insert(rem)}).then(function(r){if(r&&r.error)setSy("☁️ Guardado, pero no los avisos: "+r.error.message)});
  }).catch(function(){setSy("Sin conexión. Quedó guardado en este teléfono.")});
@@ -322,9 +325,11 @@ function viewTrip(){
  return h;
 }
 
+function addUnit(d,t){if(t.u=="d")d.setDate(d.getDate()+t.m);else d.setMonth(d.getMonth()+t.m);return d}
+function intTxt(t){var p=[];if(t.km>0)p.push("cada "+n(t.km)+" km");if(t.m>0)p.push((p.length?"o ":"cada ")+n(t.m)+(t.u=="d"?(t.m==1?" día":" días"):(t.m==1?" mes":" meses")));return p.length?p.join(" ")+(p.length>1?" (lo que ocurra primero)":""):"sin intervalo"}
 function status(t){
  var co=curOdo();
- if(t.lo==null&&!t.ld)return{c:"var(--mut)",txt:"Sin registro. Toca para anotar el último servicio y empezar a contar.",sort:-1};
+ if(t.lo==null&&!t.ld)return{c:"var(--mut)",txt:"Sin empezar: toca para indicar cuándo se hizo por última vez.",sort:-1};
  var parts=[],lvl=0,sort=1e9;
  if(t.km>0&&t.lo!=null){
   var left=t.km-(co-t.lo);sort=Math.min(sort,left/t.km);
@@ -332,11 +337,11 @@ function status(t){
   lvl=Math.max(lvl,left<=0?2:left<=t.km*0.15?1:0);
  }
  if(t.m>0&&t.ld){
-  var d=new Date(t.ld+"T00:00:00");d.setMonth(d.getMonth()+t.m);
+  var d=addUnit(new Date(t.ld+"T00:00:00"),t),tot=t.u=="d"?t.m:t.m*30,wd=t.u=="d"?Math.min(30,Math.max(1,Math.round(t.m*0.15))):30;
   var days=Math.round((d-new Date(today()+"T00:00:00"))/864e5);
-  sort=Math.min(sort,days/(t.m*30));
-  parts.push(days<=0?"Vencido hace "+n(-days)+" días":"Faltan "+n(days)+" días");
-  lvl=Math.max(lvl,days<=0?2:days<=30?1:0);
+  sort=Math.min(sort,days/tot);
+  parts.push((days<0?"Vencido hace "+n(-days)+(days==-1?" día":" días"):days==0?"Vence hoy":"Faltan "+n(days)+(days==1?" día":" días"))+" ("+d.toLocaleDateString("es",{day:"numeric",month:"short"})+")");
+  lvl=Math.max(lvl,days<=0?2:days<=wd?1:0);
  }
  return{c:["var(--ok)","var(--wa)","var(--er)"][lvl],txt:parts.join(" · ")||"Sin intervalo",sort:sort,lvl:lvl};
 }
@@ -387,7 +392,7 @@ function avgKmDay(){
 }
 function dueDate(t){
  var c=[],now=new Date(today()+"T00:00:00");
- if(t.m>0&&t.ld){var d=new Date(t.ld+"T00:00:00");d.setMonth(d.getMonth()+t.m);c.push(d)}
+ if(t.m>0&&t.ld){c.push(addUnit(new Date(t.ld+"T00:00:00"),t))}
  if(t.km>0&&t.lo!=null){
   var left=t.km-(curOdo()-t.lo),a=avgKmDay();
   if(left<=0)c.push(now);else if(a>0){var x=new Date(now);x.setDate(x.getDate()+Math.ceil(left/a));c.push(x)}
@@ -426,21 +431,23 @@ function viewMan(){
  h+=icsCard();
  var list=S.tasks.map(function(t){return{t:t,s:status(t)}}).sort(function(a,b){return a.s.sort-b.s.sort});
  list.forEach(function(x){
-  var t=x.t,s=x.s,o=open==t.id;
-  h+='<div class="card"><div class="row" data-tg="'+t.id+'" style="cursor:pointer"><div style="flex:1"><b>'+esc(t.name)+'</b><div class="mut">'+esc(s.txt)+'</div></div><span class="dot" style="background:'+s.c+'"></span></div>';
+  var t=x.t,s=x.s,o=open==t.id,f0=(t.lo==null&&!t.ld);
+  h+='<div class="card"><div class="row" data-tg="'+t.id+'" style="cursor:pointer"><div style="flex:1"><b>'+esc(t.name)+'</b><div class="mut">'+esc(s.txt)+'</div><div class="mut" style="font-size:12px">'+esc(intTxt(t))+'</div></div><span class="dot" style="background:'+s.c+'"></span></div>';
   if(o){
-   h+='<div class="grid" style="margin-top:12px">'+(S.mode=="odo"?'<div><label>Km del servicio</label><input type="number" id="so" inputmode="decimal" value="'+(co||"")+'"></div>':'<div><label>Hace cuántos km se hizo (0 = hoy)</label><input type="number" id="sa" inputmode="decimal" value="0"></div>')+
-   '<div><label>Costo ($)</label><input type="number" id="sc" inputmode="decimal" step="0.01"></div></div>'+
-   '<button class="pri" data-rs="'+t.id+'">Registrar servicio</button>'+
-   '<div class="grid" style="margin-top:14px"><div><label>Cada (km, 0 = no aplica)</label><input type="number" id="ik" value="'+t.km+'"></div>'+
-   '<div><label>Cada (meses, 0 = no aplica)</label><input type="number" id="im" value="'+t.m+'"></div></div>'+
-   '<div class="row" style="margin-top:10px"><button class="sec" data-si="'+t.id+'">Guardar intervalos</button><button class="sec" data-dt="'+t.id+'">Eliminar tarea</button></div>';
+   h+='<div style="margin-top:12px">'+(f0?'<p class="mut" style="margin-top:0">Aún no sabemos cuándo se hizo por última vez. Elige una opción para empezar a contar:</p>':(t.ld?'<p class="mut" style="margin-top:0">Último servicio: '+esc(new Date(t.ld+"T00:00:00").toLocaleDateString("es",{day:"numeric",month:"short",year:"numeric"}))+'</p>':''))+
+   '<label>¿Cuándo se hizo?</label><select id="sw">'+(f0?'<option value="unk">No lo sé / es nuevo: empezar a contar desde hoy</option>':'')+'<option value="now">Lo hice hoy</option><option value="past">Lo hice otro día</option></select>'+
+   '<div id="swd" class="hide"><label>Fecha del servicio</label><input type="date" id="sdt" value="'+today()+'" max="'+today()+'" style="margin-bottom:10px"></div>'+
+   '<div class="grid" id="swk">'+(S.mode=="odo"?'<div><label>Km del odómetro en ese servicio</label><input type="number" id="so" inputmode="decimal" value="'+(co||"")+'"></div>':'<div><label>Hace cuántos km (0 = hoy o no sé)</label><input type="number" id="sa" inputmode="decimal" value="0"></div>')+'<div><label>Costo ($, opcional)</label><input type="number" id="sc" inputmode="decimal" step="0.01"></div></div>'+
+   '<button class="pri" id="swb" data-rs="'+t.id+'">'+(f0?'Empezar a contar desde hoy':'Registrar servicio')+'</button></div>'+
+   '<div style="margin-top:16px;border-top:1px solid var(--bd);padding-top:12px"><b>Repetir cada…</b><div class="grid" style="margin-top:8px"><div><label>Kilómetros (0 = no aplica)</label><input type="number" id="ik" value="'+t.km+'"></div>'+
+   '<div><label>Tiempo (0 = no aplica)</label><div class="pw"><input type="number" id="iv" value="'+t.m+'"><select id="iu"><option value="m"'+(t.u=="d"?"":" selected")+'>meses</option><option value="d"'+(t.u=="d"?" selected":"")+'>días</option></select></div></div></div>'+
+   '<div class="row" style="margin-top:10px"><button class="sec" data-si="'+t.id+'">Guardar intervalos</button><button class="sec" data-dt="'+t.id+'">Eliminar tarea</button></div></div>';
   }
   h+='</div>';
  });
  h+='<div class="card"><h2>Agregar tarea</h2><div class="grid"><div style="grid-column:1/3"><label>Nombre</label><input id="nn" placeholder="Ej. Filtro de aceite"></div>'+
- '<div><label>Cada (km)</label><input type="number" id="nk" value="0"></div><div><label>Cada (meses)</label><input type="number" id="nm" value="0"></div></div>'+
- '<button class="pri" id="na">Agregar</button></div>';
+ '<div><label>Cada (km, 0 = no aplica)</label><input type="number" id="nk" value="0"></div><div><label>Cada (tiempo, 0 = no aplica)</label><div class="pw"><input type="number" id="nm" value="0"><select id="nu"><option value="m">meses</option><option value="d">días</option></select></div></div></div>'+
+ '<button class="pri" id="na">Agregar</button><p class="mut">Después te preguntamos cuándo se hizo por última vez.</p></div>';
  return h;
 }
 
@@ -491,18 +498,23 @@ function bind(){
  if($("ics"))$("ics").onclick=dlIcs;
  if($("mo"))$("mo").onchange=function(){S.odo=parseFloat(this.value)||0;save();render()};
  q("[data-tg]",function(b){b.onclick=function(){open=open==b.dataset.tg?null:b.dataset.tg;render()}});
+ if($("sw")){var sync=function(){var v=$("sw").value;$("swd").className=v=="past"?"":"hide";$("swk").className=v=="unk"?"hide":"grid";var bt=$("swb");if(bt)bt.textContent=v=="unk"?"Empezar a contar desde hoy":"Registrar servicio"};$("sw").onchange=sync;sync()}
  q("[data-rs]",function(b){b.onclick=function(){
-  var t=S.tasks.filter(function(x){return x.id==b.dataset.rs})[0],o=svcOdo(),c=parseFloat($("sc").value)||0;
-  t.lo=o;t.ld=today();S.hist.push({date:today(),name:t.name,odo:o,cost:c});if(o>S.odo)S.odo=o;open=null;save();render();
+  var t=S.tasks.filter(function(x){return x.id==b.dataset.rs})[0],md=$("sw").value,o=svcOdo(),c=parseFloat($("sc").value)||0,dt=today();
+  if(md=="past"){dt=$("sdt").value;if(!dt){alert("Elige la fecha del servicio.");return}if(dt>today()){alert("Esa fecha todavía no llega.");return}}
+  if(md=="unk"){o=curOdo();c=0}
+  t.lo=o;t.ld=dt;
+  if(md!="unk")S.hist.push({date:dt,name:t.name,odo:o,cost:c});
+  if(o>S.odo)S.odo=o;open=null;save();render();
  }});
  q("[data-si]",function(b){b.onclick=function(){
   var t=S.tasks.filter(function(x){return x.id==b.dataset.si})[0];
-  t.km=parseFloat($("ik").value)||0;t.m=parseFloat($("im").value)||0;save();render();
+  t.km=parseFloat($("ik").value)||0;t.m=Math.max(0,Math.round(parseFloat($("iv").value)||0));t.u=$("iu").value;save();render();
  }});
  q("[data-dt]",function(b){b.onclick=function(){S.tasks=S.tasks.filter(function(x){return x.id!=b.dataset.dt});open=null;save();render()}});
  if($("na"))$("na").onclick=function(){
   var nm=$("nn").value.trim();if(!nm)return;
-  S.tasks.push({id:"t"+Date.now(),name:nm,km:parseFloat($("nk").value)||0,m:parseFloat($("nm").value)||0,lo:null,ld:null});save();render();
+  var id="t"+Date.now();S.tasks.push({id:id,name:nm,km:parseFloat($("nk").value)||0,m:Math.max(0,Math.round(parseFloat($("nm").value)||0)),u:$("nu").value,lo:null,ld:null});open=id;save();render();
  };
  if($("rma"))$("rma").onclick=function(){
   var t=$("rmt").value.trim(),d=$("rmd").value,h=$("rmh").value||"";
@@ -518,8 +530,12 @@ function bind(){
  if($("pxt"))$("pxt").onclick=testPush;
  if($("pd"))$("pd").onclick=function(){disablePush().then(pushStatus)};
  if($("lo"))$("lo").onclick=function(){
-  var go=function(){SB.auth.signOut().then(function(){try{localStorage.removeItem(KEY)}catch(e){}ALL=fresh();pick();SYNC=false;UID=null;AUTH="out";tab="gas";render()})};
-  disablePush().then(go,go);
+  var go=function(){SB.auth.signOut().then(function(){try{localStorage.removeItem(KEY)}catch(e){}ALL=fresh();pick();SYNC=false;UID=null;DIRTY=false;AUTH="out";tab="gas";render()})};
+  $("lo").disabled=true;$("lo").textContent="Guardando…";
+  flush().catch(function(){}).then(function(){
+   if(DIRTY&&!confirm("Tus últimos cambios no se pudieron subir a la nube y se perderían al cerrar sesión. ¿Cerrar sesión de todos modos?")){$("lo").disabled=false;$("lo").textContent="Cerrar sesión";return}
+   disablePush().then(go,go);
+  });
  };
  if($("rnb"))$("rnb").onclick=function(){var v=$("rn").value.trim();if(v){S.name=v;save();render()}};
  if($("mdel")){var armed=false;$("mdel").onclick=function(){
@@ -535,6 +551,7 @@ function bind(){
   alert("El respaldo no es válido.");
  };
 }
+document.addEventListener("visibilitychange",function(){if(document.visibilityState=="hidden")flush()});
 if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(function(){})}
 if(AUTH=="pending"){
  SB=window.supabase.createClient(SUPA_URL,SUPA_KEY);
