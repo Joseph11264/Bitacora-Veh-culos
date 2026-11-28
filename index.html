@@ -37,6 +37,8 @@ th:first-child,td:first-child{text-align:left}
 h2{font-size:16px;margin:0 0 10px}
 select{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit;margin-bottom:12px}
 .hide{display:none}
+.pw{display:flex;gap:6px}.pw input{flex:1}
+a{color:var(--mut)}
 </style>
 </head>
 <body>
@@ -109,13 +111,66 @@ function cloudInit(){
   AUTH="in";SYNC=false;setSy("Sin conexión con la nube. Trabajando en este teléfono.");render();
  });
 }
-function loginHtml(){return '<div class="card"><h2>Entra a tu cuenta</h2><p class="mut" style="margin-top:0">Cada persona tiene su propia cuenta y solo ve sus propios registros.</p><label>Correo</label><input id="le" type="email" autocomplete="email"><label style="margin-top:10px">Contraseña (mínimo 6 caracteres)</label><input id="lp" type="password" autocomplete="current-password"><div id="lm" class="mut" style="margin-top:10px;color:var(--er)"></div><button class="pri" id="li">Entrar</button><button class="pri" id="lc" style="background:var(--card);color:var(--tx);border:1px solid var(--bd)">Crear cuenta</button><p style="text-align:center"><a href="#" id="ll" style="color:var(--mut)">Usar sin cuenta (solo en este teléfono)</a></p></div>'}
+var LM="in",REC=false,EM=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function inp(id,type,ac){return '<input id="'+id+'" type="'+type+'" autocomplete="'+ac+'" autocapitalize="none" autocorrect="off" spellcheck="false"'+(type=="email"?' inputmode="email"':'')+'>'}
+function loginHtml(){
+ var up=LM=="up",rec=LM=="rec",nw=LM=="new";
+ var ti=up?"Crear cuenta":rec?"Recuperar contraseña":nw?"Elige tu nueva contraseña":"Entra a tu cuenta";
+ var ds=up?"Usa un correo real que revises: es la única forma de recuperar la cuenta.":rec?"Escribe tu correo y te enviamos un enlace para elegir una contraseña nueva.":nw?"Mínimo 8 caracteres.":"Tus datos se sincronizan entre tu teléfono y tu PC.";
+ var h='<div class="card"><h2>'+ti+'</h2><p class="mut" style="margin-top:0">'+ds+'</p>';
+ if(!nw)h+='<label>Correo</label>'+inp("le","email","email");
+ if(up)h+='<label style="margin-top:10px">Repite el correo</label>'+inp("le2","email","off");
+ if(!rec){
+  h+='<label style="margin-top:10px">Contraseña'+(up?" (mínimo 8 caracteres)":"")+'</label><div class="pw">'+inp("lp","password",up||nw?"new-password":"current-password")+'<button type="button" class="sec" id="lv">Ver</button></div>';
+  if(up||nw)h+='<label style="margin-top:10px">Repite la contraseña</label>'+inp("lp2","password","new-password");
+ }
+ h+='<div id="lm" class="mut" style="margin-top:10px;color:var(--er)"></div><button class="pri" id="li">'+(up?"Crear cuenta":rec?"Enviar enlace":nw?"Guardar contraseña":"Entrar")+'</button><p style="text-align:center;line-height:2;margin-bottom:0">';
+ if(LM=="in")h+='<a href="#" data-m="up">Crear cuenta</a><br><a href="#" data-m="rec">¿Olvidaste tu contraseña?</a><br>';
+ else if(!nw)h+='<a href="#" data-m="in">Ya tengo cuenta: entrar</a><br>';
+ if(!nw)h+='<a href="#" id="ll">Usar sin cuenta (solo en este dispositivo)</a>';
+ return h+'</p></div>';
+}
 function bindLogin(){
  if(!$("li"))return;
- var msg=function(t){$("lm").textContent=t},cred=function(){return{email:$("le").value.trim(),password:$("lp").value}};
- $("li").onclick=function(){var c=cred();if(!c.email||!c.password){msg("Escribe correo y contraseña.");return}msg("Entrando…");SB.auth.signInWithPassword(c).then(function(r){if(r.error)msg("No se pudo entrar: "+r.error.message)}).catch(function(){msg("Sin conexión.")})};
- $("lc").onclick=function(){var c=cred();if(!c.email||c.password.length<6){msg("Escribe un correo y una contraseña de al menos 6 caracteres.");return}msg("Creando cuenta…");SB.auth.signUp(c).then(function(r){if(r.error)msg("No se pudo crear: "+r.error.message);else if(!r.data.session)msg("Cuenta creada. Revisa tu correo para confirmarla y luego entra.")}).catch(function(){msg("Sin conexión.")})};
- $("ll").onclick=function(e){e.preventDefault();AUTH="local";setSy("Tus datos se guardan en este teléfono.");render()};
+ var msg=function(t,ok){var m=$("lm");m.textContent=t;m.style.color=ok?"var(--ok)":"var(--er)"};
+ var v=function(id){return $(id)?$(id).value:""};
+ var mail=function(){return v("le").trim().toLowerCase()};
+ var ER=function(e){var t=(e&&e.message)||"";return /invalid login/i.test(t)?"Correo o contraseña incorrectos.":/already registered/i.test(t)?"Ese correo ya tiene cuenta. Usa Entrar.":/rate limit|too many|security purposes/i.test(t)?"Demasiados intentos. Espera unos minutos.":/not confirmed/i.test(t)?"Falta confirmar el correo.":(t||"Error desconocido.")};
+ var off=function(){msg("Sin conexión.")};
+ [].forEach.call(document.querySelectorAll("[data-m]"),function(a){a.onclick=function(e){e.preventDefault();LM=a.dataset.m;render()}});
+ [].forEach.call(document.querySelectorAll("#v input"),function(i){i.onkeydown=function(e){if(e.key=="Enter")$("li").click()}});
+ if($("lv"))$("lv").onclick=function(){var s=$("lp").type=="password";["lp","lp2"].forEach(function(id){if($(id))$(id).type=s?"text":"password"});this.textContent=s?"Ocultar":"Ver"};
+ $("li").onclick=function(){
+  var p=v("lp");
+  if(LM=="rec"){
+   if(!EM.test(mail())){msg("Escribe un correo válido.");return}
+   msg("Enviando…",1);
+   SB.auth.resetPasswordForEmail(mail(),{redirectTo:location.origin+location.pathname}).then(function(r){if(r.error)msg(ER(r.error));else msg("Listo. Si ese correo tiene cuenta, te llegó un enlace (revisa también spam).",1)}).catch(off);
+   return;
+  }
+  if(LM=="up"){
+   if(!EM.test(mail())){msg("Escribe un correo válido.");return}
+   if(mail()!=v("le2").trim().toLowerCase()){msg("Los correos no coinciden.");return}
+  }
+  if(LM=="up"||LM=="new"){
+   if(p.length<8){msg("La contraseña debe tener al menos 8 caracteres.");return}
+   if(p!=v("lp2")){msg("Las contraseñas no coinciden.");return}
+  }
+  if(LM=="new"){
+   msg("Guardando…",1);
+   SB.auth.updateUser({password:p}).then(function(r){if(r.error){msg(ER(r.error));return}REC=false;LM="in";try{history.replaceState(null,"",location.pathname)}catch(e){}cloudInit()}).catch(off);
+   return;
+  }
+  if(LM=="up"){
+   msg("Creando cuenta…",1);
+   SB.auth.signUp({email:mail(),password:p}).then(function(r){if(r.error)msg("No se pudo crear: "+ER(r.error));else if(!r.data.session)msg("Cuenta creada. Revisa tu correo para confirmarla y luego entra.",1)}).catch(off);
+   return;
+  }
+  if(!mail()||!p){msg("Escribe correo y contraseña.");return}
+  msg("Entrando…",1);
+  SB.auth.signInWithPassword({email:mail(),password:p}).then(function(r){if(r.error)msg("No se pudo entrar: "+ER(r.error))}).catch(off);
+ };
+ $("ll").onclick=function(e){e.preventDefault();AUTH="local";setSy("Tus datos se guardan en este dispositivo.");render()};
 }
 function b64u(x){var p="=".repeat((4-x.length%4)%4),b=(x+p).replace(/-/g,"+").replace(/_/g,"/"),r=atob(b),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
 function pushOk(){return "serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window}
@@ -442,8 +497,10 @@ if(AUTH=="pending"){
  SB=window.supabase.createClient(SUPA_URL,SUPA_KEY);
  render();
  SB.auth.onAuthStateChange(function(ev,session){
-  if(session){UID=session.user.id;EMAIL=session.user.email||"";if(AUTH!="in")setTimeout(cloudInit,0)}
-  else{UID=null;SYNC=false;if(AUTH!="local"){AUTH="out";render()}}
+  if(session){UID=session.user.id;EMAIL=session.user.email||"";
+   if(ev=="PASSWORD_RECOVERY"){REC=true;LM="new";AUTH="out";render();return}
+   if(AUTH!="in"&&!REC)setTimeout(cloudInit,0)}
+  else{UID=null;SYNC=false;LM="in";if(AUTH!="local"){AUTH="out";render()}}
  });
 }else{
  render();
